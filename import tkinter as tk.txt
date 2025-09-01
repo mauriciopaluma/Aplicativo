@@ -1,0 +1,269 @@
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+import threading
+from typing import Optional
+import pandas as pd
+from openpyxl import load_workbook
+from openpyxl.styles import PatternFill
+
+from VerificaFatorRelacao import CalculadorFator2
+
+# Paleta de cores
+COR_VERDE = "22B14C"   # delta <= 2
+COR_LARANJA = "FF7F27" # delta entre 2 e 15
+COR_CINZA = "969696"   # delta > 15
+
+class CalculadorFatorMassivoApp:
+    def __init__(self, master: tk.Tk):
+        self.master = master
+        self.master.title("Calculador de Fatores - Processamento Massivo")
+        self.master.geometry("1000x600")
+        self.master.minsize(820, 520)
+
+        self.calculador: Optional[CalculadorFator2] = None
+        self.prev_df: Optional[pd.DataFrame] = None
+
+        self.var_dim = tk.StringVar(value=r"S:\PrecosEspeciais\2. ANALISTAS\Mauricio\Fluxos\Bille Dim Produtos\DimProdutosBrutaPesada.parquet")
+        self.var_rev = tk.StringVar(value=r"S:\PrecosEspeciais\2. ANALISTAS\Mauricio\Fluxos\Bille Dim Produtos\RevGrade2.xlsx")
+        self.var_status = tk.StringVar(value="Aguardando seleção dos arquivos...")
+        self.var_stats = tk.StringVar(value="-")
+
+        self._construir_ui()
+
+    def _construir_ui(self) -> None:
+        container = ttk.Frame(self.master, padding=12)
+        container.pack(fill=tk.BOTH, expand=True)
+
+        # Bloco arquivos
+        bloco_arquivos = ttk.LabelFrame(container, text="Arquivos de Entrada")
+        bloco_arquivos.pack(fill=tk.X)
+
+        linha_dim = ttk.Frame(bloco_arquivos)
+        linha_dim.pack(fill=tk.X, pady=(8, 4), padx=8)
+        ttk.Label(linha_dim, text="DimProdutos:").pack(anchor=tk.W)
+        sub_dim = ttk.Frame(linha_dim)
+        sub_dim.pack(fill=tk.X)
+        ttk.Entry(sub_dim, textvariable=self.var_dim).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(sub_dim, text="Procurar...", command=self._selecionar_dim).pack(side=tk.LEFT, padx=(8, 0))
+
+        linha_rev = ttk.Frame(bloco_arquivos)
+        linha_rev.pack(fill=tk.X, pady=(8, 8), padx=8)
+        ttk.Label(linha_rev, text="Base Mudança:").pack(anchor=tk.W)
+        sub_rev = ttk.Frame(linha_rev)
+        sub_rev.pack(fill=tk.X)
+        ttk.Entry(sub_rev, textvariable=self.var_rev).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(sub_rev, text="Procurar...", command=self._selecionar_rev).pack(side=tk.LEFT, padx=(8, 0))
+
+        # Ações
+        linha_acoes = ttk.Frame(container)
+        linha_acoes.pack(fill=tk.X, pady=8)
+        ttk.Button(linha_acoes, text="Processar", command=self._processar).pack(side=tk.LEFT)
+        ttk.Button(linha_acoes, text="Exportar Resultado (.xlsx)", command=self._exportar).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(linha_acoes, text="Copiar Resultado (TSV)", command=self._copiar_completo).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Label(linha_acoes, textvariable=self.var_status, foreground="#555").pack(side=tk.LEFT, padx=12)
+
+        # Estatísticas
+        bloco_stats = ttk.LabelFrame(container, text="Estatísticas")
+        bloco_stats.pack(fill=tk.X, pady=(4, 8))
+        ttk.Label(bloco_stats, textvariable=self.var_stats).pack(anchor=tk.W, padx=8, pady=6)
+
+        # Prévia resultados
+        bloco_prev = ttk.LabelFrame(container, text="Prévia do Resultado")
+        bloco_prev.pack(fill=tk.BOTH, expand=True)
+
+        self.tree = ttk.Treeview(bloco_prev, show="headings")
+        self.tree.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+
+        # Scroll vertical
+        barra_v = ttk.Scrollbar(self.tree, orient=tk.VERTICAL, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=barra_v.set)
+        barra_v.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # Scroll horizontal
+        self.scroll_x = ttk.Scrollbar(bloco_prev, orient=tk.HORIZONTAL, command=self.tree.xview)
+        self.tree.configure(xscrollcommand=self.scroll_x.set)
+        self.scroll_x.pack(side=tk.BOTTOM, fill=tk.X)
+
+    def _selecionar_dim(self) -> None:
+        caminho = filedialog.askopenfilename(title="Selecione DimProdutos", filetypes=[("Arquivos", "*.*")])
+        if caminho:
+            self.var_dim.set(caminho)
+
+    def _selecionar_rev(self) -> None:
+        caminho = filedialog.askopenfilename(title="Selecione Base Mudança", filetypes=[("Arquivos", "*.*")])
+        if caminho:
+            self.var_rev.set(caminho)
+
+    def _processar(self) -> None:
+        dim = self.var_dim.get().strip()
+        rev = self.var_rev.get().strip()
+        if not dim or not rev:
+            messagebox.showwarning("Atenção", "Selecione os dois arquivos.")
+            return
+
+        def tarefa():
+            try:
+                self._set_status("Carregando e processando...")
+                self.calculador = CalculadorFator2(caminho_dim_produtos=dim, caminho_rev_grade=rev)
+                self._popular_prev_e_stats()
+                self._set_status("✅ Processamento concluído")
+            except Exception as exc:
+                self.calculador = None
+                self._set_status("❌ Erro ao processar")
+                messagebox.showerror("Erro", f"Falha no processamento:\n{exc}")
+
+        threading.Thread(target=tarefa, daemon=True).start()
+
+    def _popular_prev_e_stats(self) -> None:
+        if self.calculador is None or self.calculador.df_final is None:
+            return
+
+        df = self.calculador.df_final
+        self.prev_df = df.head(100).copy()
+
+        # Limpar tree
+        for col in self.tree.get_children():
+            self.tree.delete(col)
+        self.tree.configure(columns=list(self.prev_df.columns))
+
+        # Configurar cabeçalhos e colunas achatadas
+        for c in self.prev_df.columns:
+            self.tree.heading(c, text=c)
+            largura = max(len(c) * 6, 5)  # Colunas achatadas
+            self.tree.column(c, width=largura, anchor=tk.W)
+
+        # Inserir linhas com cores
+        for _, row in self.prev_df.iterrows():
+            valores = []
+            tags = []
+
+            for c in self.prev_df.columns:
+                val = row[c]
+                if pd.isna(val):
+                    valores.append("")
+                    continue
+                if c in ["Preço Filho", "Preço Pai", "Fator Calculado", "Fator Praticado", "Delta Fatores"]:
+                    try:
+                        valores.append(f"{float(val):.2f}")
+                    except Exception:
+                        valores.append(str(val))
+                else:
+                    valores.append(val)
+
+            # Colorir baseado no delta
+            delta = row.get("Delta Fatores", None)
+            if pd.notna(delta):
+                if delta <= 2:
+                    tags.append("verde")
+                elif delta <= 15:
+                    tags.append("laranja")
+                else:
+                    tags.append("cinza")
+
+            self.tree.insert("", tk.END, values=valores, tags=tags)
+
+        # Definir estilos de cores
+        self.tree.tag_configure("verde", background="#d9fdd3")
+        self.tree.tag_configure("laranja", background="#ffe5b4")
+        self.tree.tag_configure("cinza", background="#e0e0e0")
+
+        # Atualizar estatísticas
+        self.var_stats.set(f"Linhas no resultado: {len(df)}")
+
+    def _exportar(self) -> None:
+        if self.calculador is None or self.calculador.df_final is None:
+            messagebox.showinfo("Informação", "Nada para exportar.")
+            return
+
+        caminho = filedialog.asksaveasfilename(
+            title="Salvar resultado",
+            defaultextension=".xlsx",
+            filetypes=[("Excel", "*.xlsx")],
+            initialfile="resultado_fatores.xlsx",
+        )
+        if not caminho:
+            return
+
+        try:
+            df_copy = self.calculador.df_final.copy()
+            for c in ["Preço Filho", "Preço Pai", "Fator Calculado", "Fator Praticado", "Delta Fatores"]:
+                if c in df_copy.columns:
+                    df_copy[c] = df_copy[c].apply(lambda v: f"{float(v):.2f}" if pd.notna(v) else "")
+
+            df_copy.to_excel(caminho, index=False)
+
+            wb = load_workbook(caminho)
+            ws = wb.active
+
+            headers = [c.value for c in ws[1]]
+            fator_calc_idx = headers.index("Fator Calculado") + 1
+            fator_prat_idx = headers.index("Fator Praticado") + 1
+            delta_idx = headers.index("Delta Fatores") + 1
+
+            for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
+                delta_val = row[delta_idx - 1].value
+                if delta_val == "" or delta_val is None:
+                    continue
+                try:
+                    delta_val = float(delta_val)
+                except:
+                    continue
+                if delta_val <= 2:
+                    cor = COR_VERDE
+                elif delta_val <= 15:
+                    cor = COR_LARANJA
+                else:
+                    cor = COR_CINZA
+                row[fator_calc_idx - 1].fill = PatternFill(start_color=cor, end_color=cor, fill_type="solid")
+                row[fator_prat_idx - 1].fill = PatternFill(start_color=cor, end_color=cor, fill_type="solid")
+
+            # Criar aba legenda
+            ws_legenda = wb.create_sheet("Legenda")
+            ws_legenda.append(["Significado", "Cor"])
+            legendas = [
+                ("Não precisa de mudança (Δ <= 2)", COR_VERDE),
+                ("Mudança recomendada (2 < Δ <= 15)", COR_LARANJA),
+                ("N/A - Promoção (Δ > 15)", COR_CINZA),
+            ]
+            for texto, cor in legendas:
+                ws_legenda.append([texto, ""])
+                ws_legenda.cell(ws_legenda.max_row, 2).fill = PatternFill(start_color=cor, end_color=cor, fill_type="solid")
+
+            wb.save(caminho)
+            self._set_status("✅ Exportação concluída")
+            messagebox.showinfo("Sucesso", f"Arquivo salvo em:\n{caminho}")
+        except Exception as exc:
+            self._set_status("❌ Erro na exportação")
+            messagebox.showerror("Erro", f"Falha ao exportar:\n{exc}")
+
+    def _set_status(self, texto: str) -> None:
+        self.var_status.set(texto)
+
+    def _copiar_completo(self) -> None:
+        if self.calculador is None or self.calculador.df_final is None or self.calculador.df_final.empty:
+            messagebox.showinfo("Informação", "Nada para copiar.")
+            return
+        try:
+            from io import StringIO
+            buffer = StringIO()
+            self.calculador.df_final.to_csv(buffer, sep='\t', index=False, lineterminator='\n')
+            texto = buffer.getvalue().rstrip('\n')
+            buffer.close()
+            self.master.clipboard_clear()
+            self.master.clipboard_append(texto)
+            self.master.update()
+            messagebox.showinfo("Copiado", "Resultado completo copiado em formato TSV.")
+        except Exception as exc:
+            messagebox.showerror("Erro", f"Falha ao copiar resultado:\n{exc}")
+
+def main() -> None:
+    root = tk.Tk()
+    try:
+        root.call("tk", "scaling", 1.2)
+    except Exception:
+        pass
+    CalculadorFatorMassivoApp(root)
+    root.mainloop()
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,32 @@
+Incrementos no código 1, 2 e 3:
+
+1ª Mudança - Indicar de forma mais fácil quando é interessante uma mudança de Pai de uma relação de Preço.
+
+						    CONDIÇÕES:
+
+- Primeiro if: O Similar para ser um possível novo Pai deve ter Situação = 'A' (Ser um produto Ativo)
+- Segundo if(só entrar aqui se o primeiro if for satisfeito) Nº de vendas de um Similar maior que o atual Pai da Família
+- Somente um Pai por Relação de Preço (ou seja, produto 'A'(Ativo) com maior 'Nº #Vendas' da Relação de Preço) 
+
+---------------------------------------------------------------------------------------------------------------------------
+						     IDEIAS:
+- Coluna chamada 'Mudar Pai?' 'S'(Sim) e 'N'(Não)
+
+
+------------------------------------------------------------------------------------------------------------------------------
+
+2ª Mudança- Indicar de forma simples e visual se é interessante mudar o Fator Praticado para o fator calculado
+							IDEIAS:
+- Pintar as células da coluna 'Fator Calculado' e 'Fator Praticado' conforme as regras vistas posterior na legenda abaixo e inserir no rodapé da página essa legenda
+
+Legenda das cores dos Fatores:
+
+- Não precisa de mudança → Verde(Delta entre fatores muito baixo ou igual a 0) RGB(34,177,76) - Delta entre 0 e 2
+- Mudança recomendada → Laranja(Delta entre fatores considerável) RGB(255,127,39) - Delta entre 2 e 15
+- N/A (Não aplicável) → Cinza(Delta entre fatores absurdo, possível mecânica promocional) RGB(150,150,150) - Delta acima de 15
+
+Delta simplesmente calculando a diferença entre o Fator Calculado e Praticado (Em módulo)
+
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+3ª Mudança - "Achatar" as colunas por conta do número de colunas, algumas delas podem ficar fora da página, porém os valores e Nome das colunas estão bem espaçados tendo margem para serem achatados e caber mais colunas.

@@ -1,0 +1,116 @@
+import pandas as pd
+import time
+import numpy as np
+from typing import Optional, Dict, Any
+
+class CalculadorFator2:
+    def __init__(self, caminho_dim_produtos: str, caminho_rev_grade: str):
+        self.caminho_dim_produtos = caminho_dim_produtos
+        self.caminho_rev_grade = caminho_rev_grade
+        self.df_base = None
+        self.df_relacoes = None
+        self.df_final = None
+        self._carregar_dados_otimizado()
+        self._processar_relacoes()
+
+    def _carregar_dados_otimizado(self):
+        print("📊 Carregando dados (otimizado)...")
+        self.df_base = pd.read_parquet(self.caminho_dim_produtos)
+        self.df_base['Relação de Preço'] = self.df_base['Relação de Preço'].apply(
+            lambda x: str(int(x)) if pd.notna(x) else ''
+        )
+        self.df_base['Pai'] = self.df_base['Pai'].astype(str).str.strip()
+
+        self.df_relacoes = pd.read_excel(
+            self.caminho_rev_grade,
+            usecols=['Relação de Preço'],
+            dtype={'Relação de Preço': str}
+        )
+        self.df_relacoes['Relação de Preço'] = self.df_relacoes['Relação de Preço'].apply(
+            lambda x: str(int(float(x))) if pd.notna(x) else ''
+        )
+
+        print("🔧 Otimizando dados...")
+        self.df_base['sum_cc_quantidade'] = pd.to_numeric(
+            self.df_base['sum_cc_quantidade'], errors='coerce'
+        ).fillna(0)
+        self.df_base['Preço Lista'] = pd.to_numeric(
+            self.df_base['Preço Lista'], errors='coerce'
+        )
+
+        print(f"✅ Dados carregados: {len(self.df_base)} produtos base, "
+              f"{self.df_relacoes['Relação de Preço'].nunique()} relações únicas no RevGrade")
+
+    def consultar_relacao(self, relacao_preco: str) -> pd.DataFrame:
+        df_filtrado = self.df_base[self.df_base['Relação de Preço'] == relacao_preco].copy()
+        if df_filtrado.empty:
+            return pd.DataFrame()
+
+        # Pai oficial
+        df_pais = df_filtrado[df_filtrado['Pai'] == 'Y']
+        if df_pais.empty:
+            return pd.DataFrame()
+        idx_pai = df_pais['sum_cc_quantidade'].idxmax()
+        preco_pai = df_filtrado.loc[idx_pai, 'Preço Lista']
+        vendas_pai = df_filtrado.loc[idx_pai, 'sum_cc_quantidade']
+
+        resultados = []
+        for _, grupo in df_filtrado.groupby(['Família', 'Desc. Família']):
+            familia_codigo = grupo['Família'].iloc[0]
+            familia_desc = grupo['Desc. Família'].iloc[0]
+
+            idx_mais_vendido = grupo['sum_cc_quantidade'].idxmax()
+            preco_filho = grupo.loc[idx_mais_vendido, 'Preço Lista']
+            fator = (preco_filho / preco_pai) * 100 if preco_pai and preco_filho else None
+            fator_praticado = grupo['Fator Min'].min() if 'Fator Min' in grupo.columns else None
+            num_vendas = grupo['sum_cc_quantidade'].sum()
+
+            if num_vendas > 0:
+                delta = abs(fator - fator_praticado) if (fator and fator_praticado) else None
+                mudar_pai = "S" if (
+                    any((grupo['Situação'] == 'A') & (grupo['sum_cc_quantidade'] > vendas_pai))
+                ) else "N"
+
+                resultados.append({
+                    'Relaç. de Preço': relacao_preco,
+                    'Família': familia_codigo,
+                    'Desc. Família': familia_desc,
+                    'Preço Filho': round(preco_filho, 2),
+                    'Preço Pai': round(preco_pai, 2),
+                    'Fator Calculado': round(fator, 2) if fator else None,
+                    'Fator Praticado': fator_praticado,
+                    'Delta Fatores': round(delta, 2) if delta else None,
+                    'Mudar Pai?': mudar_pai,
+                    'Nº #Vendas': int(num_vendas)
+                })
+        return pd.DataFrame(resultados)
+
+    def _processar_relacoes(self):
+        relacoes = self.df_relacoes['Relação de Preço'].unique().tolist()
+        resultados = []
+        for rel in relacoes:
+            df_rel = self.consultar_relacao(rel)
+            if not df_rel.empty:
+                resultados.append(df_rel)
+        self.df_final = pd.concat(resultados, ignore_index=True) if resultados else pd.DataFrame()
+
+def main():
+    inicio = time.time()
+    calculador = CalculadorFator2(
+        caminho_dim_produtos=r"S:/PrecosEspeciais/2. ANALISTAS/Mauricio/Fluxos/Bille Dim Produtos/DimProdutosBrutaPesada.parquet",
+        caminho_rev_grade=r"S:/PrecosEspeciais/2. ANALISTAS/Mauricio/Fluxos/Bille Dim Produtos/RevGrade2.xlsx"
+    )
+    if calculador.df_final is not None and not calculador.df_final.empty:
+        calculador.df_final.to_excel(
+             "S:/PrecosEspeciais/2. ANALISTAS/Mauricio/Fluxos/Bille Dim Produtos/Relacoes_Resultados.xlsx",
+            index=False
+        )
+        print("✅ Resultados salvos")
+        print(calculador.df_final.head())
+    else:
+        print("⚠️ Nenhuma relação encontrada.")
+    fim = time.time()
+    print(f"\n✅ Programa finalizado em {fim - inicio:.2f} segundos.")
+
+if __name__ == "__main__":
+    main()
